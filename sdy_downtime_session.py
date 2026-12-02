@@ -10,6 +10,36 @@ def empty_session():
             "elapsed_ms": 0, "timer_mode": "stopwatch", "commands": []}
 
 
+def paused_total_ms(state, now_ms):
+    """Time this running session sat paused for fixed rest, including a pause still going."""
+    paused = float(state.get("paused_ms") or 0)
+    if state.get("paused_at") is not None:
+        paused += max(0, now_ms - state["paused_at"])
+    return paused
+
+
+def pause(previous, now_ms):
+    """Fixed rest started: a running timer stops counting until resume(); its mode comes back after rest."""
+    state = copy.deepcopy(previous or empty_session())
+    if state["status"] == "running" and state.get("paused_at") is None:
+        state["paused_at"] = now_ms
+        state["revision"] += 1
+    return state
+
+
+def resume(previous, now_ms):
+    """Fixed rest ended: carry on counting; a countdown target moves on by the rest time."""
+    state = copy.deepcopy(previous or empty_session())
+    if state.get("paused_at") is not None:
+        gap = max(0, now_ms - state["paused_at"])
+        state["paused_ms"] = float(state.get("paused_ms") or 0) + gap
+        state["paused_at"] = None
+        if state.get("target_ms") is not None and state["status"] == "running":
+            state["target_ms"] += gap
+        state["revision"] += 1
+    return state
+
+
 def derived_mode(data):
     category = data.get("downtimeCategory")
     if category == "Planned Stop":
@@ -39,9 +69,13 @@ def log_payload(state, automatic=False):
     action = str(data.get("actionTaken", "")).strip()
     if automatic and not action:
         action = "Automatically closed; action not recorded."
+    remarks = str(data.get("remarks", "") or "")
+    rest_minutes = round(float(state.get("paused_ms") or 0) / 60000)
+    if rest_minutes > 0:
+        remarks = " · ".join(part for part in (remarks, f"Paused {rest_minutes} min for rest") if part)
     return {"event_id": "downtime-" + state["id"], "category": category, "code": code,
             "description": description, "durationMinutes": duration,
-            "actionTaken": action, "remarks": data.get("remarks", ""),
+            "actionTaken": action, "remarks": remarks,
             "session_id": state["id"], "shift_id": state.get("shift_id")}
 
 
@@ -85,7 +119,7 @@ def transition(previous, command, now_ms, shift_id, automatic=False):
         if not math.isfinite(preset) or preset < 0:
             raise ValueError("Enter a valid preset duration.")
         state.update(id=uuid.uuid4().hex, status="running", data=data, shift_id=shift_id,
-                     started_ms=now_ms, stopped_ms=None, elapsed_ms=0,
+                     started_ms=now_ms, stopped_ms=None, elapsed_ms=0, paused_ms=0, paused_at=None,
                      target_ms=now_ms + preset * 60000 if preset > 0 else None,
                      timer_mode="countdown" if preset > 0 else "stopwatch")
         effects.update(mode=derived_mode(data), event="started")
@@ -104,12 +138,15 @@ def transition(previous, command, now_ms, shift_id, automatic=False):
             if not math.isfinite(minutes) or minutes <= 0 or shift_id == "NO PROD":
                 raise ValueError("Enter a positive duration and use an active production shift.")
             state.update(id=uuid.uuid4().hex, data=data, status="stopped", shift_id=shift_id,
-                         elapsed_ms=minutes * 60000, started_ms=None, stopped_ms=now_ms)
+                         elapsed_ms=minutes * 60000, started_ms=None, stopped_ms=now_ms, paused_ms=0, paused_at=None)
         if state["status"] not in {"running", "stopped"}:
             raise ValueError("No current downtime session to stop or log.")
         if state["status"] == "running":
             end = min(now_ms, state["target_ms"]) if action == "expire" and state["target_ms"] else now_ms
-            state.update(elapsed_ms=max(0, end - state["started_ms"]), stopped_ms=end)
+            # Time paused for fixed rest is not downtime: one entry, rest minutes left out.
+            paused = paused_total_ms(state, end)
+            state.update(elapsed_ms=max(0, end - state["started_ms"] - paused), stopped_ms=end,
+                         paused_ms=paused, paused_at=None)
         if action == "stop":
             if state["status"] != "running":
                 return state, effects
@@ -117,7 +154,7 @@ def transition(previous, command, now_ms, shift_id, automatic=False):
             effects.update(mode="NORMAL", event="stopped")
         elif action == "cancel":
             state.update(status="idle", data={}, id=None, started_ms=None, stopped_ms=None,
-                         target_ms=None, elapsed_ms=0)
+                         target_ms=None, elapsed_ms=0, paused_ms=0, paused_at=None)
             effects.update(mode="NORMAL", event="cancelled")
         else:
             if action == "log":
@@ -126,7 +163,7 @@ def transition(previous, command, now_ms, shift_id, automatic=False):
                     raise ValueError("Enter the action taken before logging downtime.")
             effects.update(mode="NORMAL", event="logged", log=log_payload(state, automatic))
             state.update(status="idle", data={}, id=None, started_ms=None, stopped_ms=None,
-                         target_ms=None, elapsed_ms=0)
+                         target_ms=None, elapsed_ms=0, paused_ms=0, paused_at=None)
     else:
         raise ValueError("Unknown downtime command.")
     state["revision"] += 1
