@@ -651,7 +651,7 @@ def expire_shift_entry_window(moment=None):
 
 
 def reset_shift_data(save_checkpoint=True):
-    global current_shift, rest_state
+    global current_shift, current_mode, rest_state
     rest_state = rest_schedule.empty_rest()
 
     print("\n[EVENT] Executing Shift Data Reset...")
@@ -659,6 +659,8 @@ def reset_shift_data(save_checkpoint=True):
         process_downtime_command({"action": "shift_end"}, automatic=True)
     reset_production_runtime_counters()
     clear_shift_entry_window()
+    # A shift that ends during a fixed rest must not leave the next shift stuck in REST: the rest that would end it is cleared above.
+    current_mode = MODE_NORMAL
 
     current_shift = {
         "shift_id": "NO PROD", "line": "NO PROD", "date": "NO PROD", "shift": "NO PROD", "group": "-",

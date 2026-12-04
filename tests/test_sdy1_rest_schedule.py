@@ -68,13 +68,13 @@ class TrackerRestTests(unittest.TestCase):
     def load(self, shift_id="S1"):
         with open(SCRIPT_PATH, encoding="utf-8") as source:
             tree = ast.parse(source.read())
-        names = {"apply_rest_schedule", "after_rest_mode", "receive_rest_schedule", "process_downtime_command", "finish_due_downtime"}
+        names = {"apply_rest_schedule", "after_rest_mode", "receive_rest_schedule", "process_downtime_command", "finish_due_downtime", "reset_shift_data"}
         ns = {"rest_schedule": rest_schedule, "rest_state": rest_schedule.empty_rest(), "rest_schedule_data": None,
               "downtime_session": empty_session(), "downtime_transition": transition, "pause_downtime": pause,
               "resume_downtime": resume, "derived_mode": derived_mode, "current_mode": "NORMAL", "force_delay": False,
               "current_shift": {"shift_id": shift_id}, "shift_state_lock": threading.RLock(), "LINE_CODE": "SDY1",
               "MODE_NORMAL": "NORMAL", "MODE_REST": "REST", "checkpoint_runtime_state": lambda **kw: True,
-              "record_downtime": lambda log: None, "datetime": __import__("datetime").datetime,
+              "record_downtime": lambda log: None, "reset_production_runtime_counters": lambda: None, "clear_shift_entry_window": lambda: None, "datetime": __import__("datetime").datetime,
               "time": SimpleNamespace(time=lambda: 0), "mqtt_client": SimpleNamespace(publish=lambda *a, **kw: None)}
         exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names], type_ignores=[]), SCRIPT_PATH, "exec"), ns)
         return ns
@@ -107,6 +107,19 @@ class TrackerRestTests(unittest.TestCase):
         self.assertEqual(self.command(ns, "stop")["error"], "")
         self.assertEqual(ns["current_mode"], "REST", "stopping the timer does not end rest")
         ns["apply_rest_schedule"](145 * MIN)
+        self.assertEqual(ns["current_mode"], "NORMAL")
+
+    def test_new_shift_during_rest_starts_in_normal(self):
+        # 2026-12-04: the day shift's 16:15-16:30 rest was running when the night form came at 16:27; the night shift stayed in REST.
+        ns = self.load()
+        ns["receive_rest_schedule"](schedule())
+        ns["apply_rest_schedule"](100 * MIN)
+        self.assertEqual(ns["current_mode"], "REST")
+        ns["reset_shift_data"](save_checkpoint=False)
+        self.assertEqual((ns["current_mode"], ns["rest_state"]["active"]), ("NORMAL", False))
+        ns["current_shift"]["shift_id"] = "S2"
+        ns["receive_rest_schedule"](schedule(shift_id="S2", windows=((300 * MIN, 345 * MIN),)))
+        ns["apply_rest_schedule"](110 * MIN)
         self.assertEqual(ns["current_mode"], "NORMAL")
 
     def test_without_a_schedule_nothing_changes(self):
