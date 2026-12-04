@@ -1234,6 +1234,14 @@ def apply_rest_schedule(now_ms=None):
                 downtime_session = resume_downtime(downtime_session, now_ms)
             print(f"\n[REST] Fixed rest ended: back to {current_mode}")
             checkpoint_runtime_state(force=True, reason="fixed rest ended")
+        elif current_mode == MODE_REST and not rest_state.get("active") and rest_schedule.holds_schedule(rest_schedule_data, current_shift.get("shift_id", "NO PROD")):
+            # REST with no fixed rest running cannot end by itself (manual Rest/Normal is refused while a schedule is held),
+            # e.g. a shift saved in REST before 2026-12-04's fix. Leave it as a fixed rest would end.
+            current_mode = after_rest_mode()
+            if downtime_session.get("status") == "running" and downtime_session.get("paused_at") is not None:
+                downtime_session = resume_downtime(downtime_session, now_ms)
+            print(f"\n[REST] Rest mode with no fixed rest running: back to {current_mode}")
+            checkpoint_runtime_state(force=True, reason="stuck rest cleared")
 
 
 def receive_rest_schedule(data):

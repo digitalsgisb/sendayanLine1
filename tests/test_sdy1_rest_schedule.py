@@ -122,6 +122,23 @@ class TrackerRestTests(unittest.TestCase):
         ns["apply_rest_schedule"](110 * MIN)
         self.assertEqual(ns["current_mode"], "NORMAL")
 
+    def test_rest_with_no_fixed_rest_running_goes_back_to_normal(self):
+        ns = self.load()
+        ns["receive_rest_schedule"](schedule())
+        ns["current_mode"] = "REST"  # restored from a checkpoint saved while stuck
+        ns["apply_rest_schedule"](10 * MIN)
+        self.assertEqual(ns["current_mode"], "NORMAL")
+        ns["apply_rest_schedule"](100 * MIN)
+        self.assertEqual(ns["current_mode"], "REST", "the real fixed rest still starts")
+        ns["apply_rest_schedule"](120 * MIN)
+        self.assertEqual(ns["current_mode"], "REST", "and is not cut short")
+
+    def test_manual_rest_without_a_schedule_is_left_alone(self):
+        ns = self.load()
+        ns["current_mode"] = "REST"
+        ns["apply_rest_schedule"](10 * MIN)
+        self.assertEqual(ns["current_mode"], "REST")
+
     def test_without_a_schedule_nothing_changes(self):
         ns = self.load()
         ns["apply_rest_schedule"](100 * MIN)
